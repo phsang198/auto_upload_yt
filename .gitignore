@@ -1,0 +1,5 @@
+/.venv/
+/__pycache__/
+client_secret*.json
+token*.json
+yt_upload_log.json
