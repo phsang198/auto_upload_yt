@@ -3,3 +3,4 @@
 client_secret*.json
 token*.json
 yt_upload_log.json
+/VIDEO/

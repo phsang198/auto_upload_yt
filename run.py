@@ -20,8 +20,8 @@ if hasattr(sys.stderr, "reconfigure"):
 
 # ================= CẤU HÌNH =================
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-BASE_DIR = r"F:\VIDEO\ThS"       # Mỗi thư mục con có thể chứa một hoặc nhiều clip
-TEMP_WORK_DIR = r"F:\yt_temp_work"
+BASE_DIR = r"D:\MINH\auto_upload_yt\VIDEO\ThS"       # Mỗi thư mục con có thể chứa một hoặc nhiều clip
+TEMP_WORK_DIR = r"D:\MINH\auto_upload_yt\temp_work"
 LOG_FILE = os.path.join(SCRIPT_DIR, "yt_upload_log.json")
 
 CLIENT_SECRETS_FILE = os.path.join(
@@ -34,11 +34,11 @@ FFMPEG_BIN = "ffmpeg"
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv"}
 PRIVACY_STATUS = "unlisted"  # "private", "unlisted", hoặc "public"
-DRY_RUN = True               # Đổi thành False sau khi kiểm tra danh sách
+DRY_RUN = False # Đổi thành False sau khi kiểm tra danh sách
 # ============================================
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
-UPLOAD_CHUNK_SIZE = 4 * 1024 * 1024
+UPLOAD_CHUNK_SIZE = 32 * 1024 * 1024
 
 
 def get_youtube_credentials():
@@ -115,16 +115,46 @@ def find_video_groups(base_dir):
     return groups
 
 
+def _build_concat_list(video_paths, list_path):
+    with open(list_path, "w", encoding="utf-8", newline="\n") as input_list:
+        for video_path in video_paths:
+            ffmpeg_path = os.path.abspath(video_path).replace("\\", "/")
+            escaped_path = ffmpeg_path.replace("'", "'\\''")
+            input_list.write(f"file '{escaped_path}'\n")
+
+
 def merge_videos_ffmpeg(video_paths, output_path):
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
     list_path = os.path.join(TEMP_WORK_DIR, "inputs.txt")
     try:
-        with open(list_path, "w", encoding="utf-8", newline="\n") as input_list:
-            for video_path in video_paths:
-                ffmpeg_path = os.path.abspath(video_path).replace("\\", "/")
-                escaped_path = ffmpeg_path.replace("'", "'\\''")
-                input_list.write(f"file '{escaped_path}'\n")
+        _build_concat_list(video_paths, list_path)
 
-        command = [
+        # Bước 1: Ghép siêu nhanh giữ nguyên codec gốc (phù hợp khi các clip cùng chuẩn)
+        copy_cmd = [
+            FFMPEG_BIN,
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            list_path,
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            output_path,
+        ]
+        try:
+            subprocess.run(copy_cmd, check=True)
+            return
+        except subprocess.CalledProcessError:
+            print("   Ghép nhanh (-c copy) không thành công, chuyển sang re-encode...")
+            if os.path.exists(output_path):
+                os.remove(output_path)
+
+        # Bước 2: Dự phòng re-encode nếu các clip khác codec/fps/âm thanh
+        encode_cmd = [
             FFMPEG_BIN,
             "-y",
             "-f",
@@ -147,7 +177,7 @@ def merge_videos_ffmpeg(video_paths, output_path):
             "+faststart",
             output_path,
         ]
-        subprocess.run(command, check=True)
+        subprocess.run(encode_cmd, check=True)
     finally:
         cleanup_temp(list_path)
 
